@@ -2,8 +2,8 @@ name: Monthly Sialkot Rankings
 run-name: publish rankings | super-group:sialkot | monthly
 
 on:
-  schedule:
-    - cron: "0 3 1 * *"
+  # Scheduled publishing is intentionally paused. Use workflow_dispatch
+  # for explicit monthly Sialkot rankings publishing.
   workflow_dispatch:
 
 concurrency:
