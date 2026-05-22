@@ -2,8 +2,8 @@ name: Semiannual Sialkot Rankings
 run-name: publish rankings | super-group:sialkot | semiannual
 
 on:
-  schedule:
-    - cron: "0 3 5 1,7 *"
+  # Scheduled publishing is intentionally paused. Use workflow_dispatch
+  # for explicit semiannual Sialkot rankings publishing.
   workflow_dispatch:
 
 concurrency:
