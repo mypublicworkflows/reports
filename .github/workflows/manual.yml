@@ -75,6 +75,10 @@ on:
           - config
           - compact
           - detailed
+      announcement_url:
+        description: "Optional WordPress announcement URL for repo-scoped progress report validation."
+        required: false
+        type: string
       orchestration_id:
         description: "Resume a failed or incomplete checkpointed orchestration by id."
         required: false
@@ -125,6 +129,9 @@ on:
       compact_rankings_details:
         required: false
         default: config
+        type: string
+      announcement_url:
+        required: false
         type: string
       orchestration_id:
         required: false
@@ -253,6 +260,7 @@ jobs:
           PERIOD_LABEL_INPUT="${{ inputs.period_label }}"
           KIND="${{ inputs.kind }}"
           COMPACT_RANKINGS_DETAILS="${{ inputs.compact_rankings_details }}"
+          ANNOUNCEMENT_URL_INPUT="${{ inputs.announcement_url }}"
           ORCHESTRATION_ID="${{ inputs.orchestration_id }}"
           TARGET_SITE_INPUT="${{ inputs.target_site }}"
           TARGET_CATEGORY_INPUT="${{ inputs.target_category }}"
@@ -329,6 +337,11 @@ jobs:
               ;;
           esac
 
+          if [ -n "$ANNOUNCEMENT_URL_INPUT" ] && { [ "$COMMAND" = "run" ] || [ "$KIND" != "progress" ] || [ "$SCOPE" != "repo" ]; }; then
+            echo "announcement_url is only supported for report/preview/publish with kind=progress and scope=repo."
+            exit 1
+          fi
+
           echo "EFFECTIVE_MODE=$MODE" >> "$GITHUB_ENV"
           echo "EFFECTIVE_SCOPE=$SCOPE" >> "$GITHUB_ENV"
           echo "EFFECTIVE_SCOPE_VALUE=$SCOPE_VALUE" >> "$GITHUB_ENV"
@@ -337,6 +350,7 @@ jobs:
           echo "EFFECTIVE_END=$END" >> "$GITHUB_ENV"
           echo "EFFECTIVE_DATE_BASIS=$DATE_BASIS" >> "$GITHUB_ENV"
           echo "EFFECTIVE_COMPACT_RANKINGS_DETAILS=$COMPACT_RANKINGS_DETAILS" >> "$GITHUB_ENV"
+          echo "EFFECTIVE_ANNOUNCEMENT_URL=$ANNOUNCEMENT_URL_INPUT" >> "$GITHUB_ENV"
           echo "EFFECTIVE_ORCHESTRATION_ID=$ORCHESTRATION_ID" >> "$GITHUB_ENV"
           echo "EFFECTIVE_TARGET_SITE=$TARGET_SITE_INPUT" >> "$GITHUB_ENV"
           echo "EFFECTIVE_TARGET_CATEGORY=$TARGET_CATEGORY_INPUT" >> "$GITHUB_ENV"
@@ -670,6 +684,7 @@ jobs:
             if [ -n "$EFFECTIVE_END" ]; then CMD="$CMD --end '$EFFECTIVE_END'"; fi
             if [ -n "$EFFECTIVE_DATE_BASIS" ]; then CMD="$CMD --date-basis '$EFFECTIVE_DATE_BASIS'"; fi
             if [ -n "$EFFECTIVE_ORCHESTRATION_ID" ]; then CMD="$CMD --orchestration-id '$EFFECTIVE_ORCHESTRATION_ID'"; fi
+            if [ "$COMMAND" != "run" ] && [ -n "$EFFECTIVE_ANNOUNCEMENT_URL" ]; then CMD="$CMD --announcement-url '$EFFECTIVE_ANNOUNCEMENT_URL'"; fi
           fi
           if { [ "$COMMAND" = "publish" ] || [ "$COMMAND" = "republish" ]; }; then
             if [ -n "$EFFECTIVE_TARGET_SITE" ]; then CMD="$CMD --target-site '$EFFECTIVE_TARGET_SITE'"; fi
