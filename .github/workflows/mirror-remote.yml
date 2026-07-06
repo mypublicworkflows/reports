@@ -19,6 +19,14 @@ on:
         description: "Destination branch for single-branch mode; blank uses the source branch name"
         required: false
         default: ""
+      force_push:
+        description: "Force-update mirror branches"
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
       prune_deleted_branches:
         description: "If 'all', prune mirror branches deleted on source"
         required: true
@@ -53,6 +61,7 @@ jobs:
           SYNC_MODE: ${{ inputs.sync_mode }}
           SOURCE_BRANCH: ${{ inputs.source_branch }}
           DESTINATION_BRANCH: ${{ inputs.destination_branch }}
+          FORCE_PUSH: ${{ inputs.force_push }}
           PRUNE: ${{ inputs.prune_deleted_branches }}
           SYNC_TAGS: ${{ inputs.sync_tags }}
           SOURCE_REMOTE_REPO: ${{ secrets.SOURCE_GITHUB_REPO }}
@@ -181,6 +190,13 @@ jobs:
 
           export GIT_TERMINAL_PROMPT=0
 
+          push_args=()
+          tag_push_args=()
+          if [ "${FORCE_PUSH}" = "true" ]; then
+            push_args+=(--force)
+            tag_push_args+=(--force)
+          fi
+
           export GIT_ASKPASS="${source_askpass}"
           source_default_branch="$(git ls-remote --symref origin HEAD | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2; exit }')"
           git fetch --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
@@ -205,11 +221,11 @@ jobs:
               echo "Source branch was not found" >&2
               exit 1
             fi
-            git push --force mirror "refs/remotes/origin/${branch}:refs/heads/${target_branch}"
+            git push "${push_args[@]}" mirror "refs/remotes/origin/${branch}:refs/heads/${target_branch}"
           else
             mapfile -t origin_branches < <(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -v '^HEAD$')
             for branch in "${origin_branches[@]}"; do
-              git push --force mirror "refs/remotes/origin/${branch}:refs/heads/${branch}"
+              git push "${push_args[@]}" mirror "refs/remotes/origin/${branch}:refs/heads/${branch}"
             done
 
             if [ "${PRUNE}" = "true" ]; then
@@ -227,5 +243,5 @@ jobs:
           fi
 
           if [ "${SYNC_TAGS}" = "true" ]; then
-            git push --force mirror --tags
+            git push "${tag_push_args[@]}" mirror --tags
           fi
