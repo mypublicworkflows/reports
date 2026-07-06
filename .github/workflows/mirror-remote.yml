@@ -1,0 +1,231 @@
+name: Mirror remote
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync_mode:
+        description: "Sync mode: single branch or all branches"
+        required: true
+        default: "single_branch"
+        type: choice
+        options:
+          - single_branch
+          - all
+      source_branch:
+        description: "Branch to sync in single-branch mode; blank uses the source default branch"
+        required: false
+        default: ""
+      destination_branch:
+        description: "Destination branch for single-branch mode; blank uses the source branch name"
+        required: false
+        default: ""
+      prune_deleted_branches:
+        description: "If 'all', prune mirror branches deleted on source"
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      sync_tags:
+        description: "Sync tags"
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-remote
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Mirror repository
+        env:
+          SYNC_MODE: ${{ inputs.sync_mode }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          DESTINATION_BRANCH: ${{ inputs.destination_branch }}
+          PRUNE: ${{ inputs.prune_deleted_branches }}
+          SYNC_TAGS: ${{ inputs.sync_tags }}
+          SOURCE_REMOTE_REPO: ${{ secrets.SOURCE_GITHUB_REPO }}
+          SOURCE_REMOTE_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          MIRROR_REMOTE_REPO: ${{ secrets.MIRROR_REMOTE_REPO }}
+          MIRROR_REMOTE_TOKEN: ${{ secrets.MIRROR_REMOTE_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          require_secret() {
+            local name="$1"
+            local value="$2"
+            if [ -z "${value}" ]; then
+              echo "Missing required secret: ${name}" >&2
+              exit 1
+            fi
+          }
+
+          add_repo_masks() {
+            local raw="${1%/}"
+            local url="$2"
+            local host_path="$3"
+            local host="${host_path%%/*}"
+
+            echo "::add-mask::${raw}"
+            echo "::add-mask::${url}"
+            echo "::add-mask::${host_path}"
+            echo "::add-mask::${host}"
+          }
+
+          require_secret "SOURCE_GITHUB_REPO" "${SOURCE_REMOTE_REPO}"
+          require_secret "SOURCE_GITHUB_TOKEN" "${SOURCE_REMOTE_TOKEN}"
+          require_secret "MIRROR_REMOTE_REPO" "${MIRROR_REMOTE_REPO}"
+          require_secret "MIRROR_REMOTE_TOKEN" "${MIRROR_REMOTE_TOKEN}"
+
+          echo "::add-mask::${SOURCE_REMOTE_TOKEN}"
+          echo "::add-mask::${MIRROR_REMOTE_TOKEN}"
+
+          source_repo="${SOURCE_REMOTE_REPO%/}"
+          case "${source_repo}" in
+            http://*)
+              echo "Source remote must use HTTPS" >&2
+              exit 1
+              ;;
+            https://*)
+              source_url="${source_repo}"
+              source_host_path="${source_repo#https://}"
+              ;;
+            *)
+              first_source_part="${source_repo%%/*}"
+              if [[ "${first_source_part}" == *.* ]]; then
+                source_host_path="${source_repo}"
+              else
+                source_host_path="github.com/${source_repo}"
+              fi
+              source_url="https://${source_host_path}"
+              ;;
+          esac
+          if [[ "${source_host_path}" != */*/* ]]; then
+            echo "Source remote must be owner/repo, host/owner/repo, or an HTTPS repository URL" >&2
+            exit 1
+          fi
+          if [[ ! "${source_url}" =~ \.git$ ]]; then
+            source_url="${source_url}.git"
+            source_host_path="${source_host_path}.git"
+          fi
+          add_repo_masks "${SOURCE_REMOTE_REPO}" "${source_url}" "${source_host_path}"
+
+          mirror_repo="${MIRROR_REMOTE_REPO%/}"
+          case "${mirror_repo}" in
+            http://*)
+              echo "Mirror remote must use HTTPS" >&2
+              exit 1
+              ;;
+            https://*)
+              mirror_url="${mirror_repo}"
+              mirror_host_path="${mirror_repo#https://}"
+              ;;
+            *)
+              mirror_host_path="${mirror_repo}"
+              mirror_url="https://${mirror_host_path}"
+              ;;
+          esac
+          if [[ "${mirror_host_path}" != */* ]]; then
+            echo "Mirror remote must include a host and repository path" >&2
+            exit 1
+          fi
+          if [[ ! "${mirror_url}" =~ \.git$ ]]; then
+            mirror_url="${mirror_url}.git"
+            mirror_host_path="${mirror_host_path}.git"
+          fi
+          add_repo_masks "${MIRROR_REMOTE_REPO}" "${mirror_url}" "${mirror_host_path}"
+
+          workdir="${RUNNER_TEMP}/mirror-workdir"
+          rm -rf "${workdir}"
+          mkdir -p "${workdir}"
+          cd "${workdir}"
+
+          git init --quiet
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add origin "${source_url}"
+          git remote add mirror "${mirror_url}"
+
+          source_askpass="${RUNNER_TEMP}/source-askpass.sh"
+          cat > "${source_askpass}" <<'EOF'
+          #!/usr/bin/env sh
+          case "$1" in
+            *Username*) printf '%s\n' "source" ;;
+            *Password*) printf '%s\n' "${SOURCE_REMOTE_TOKEN}" ;;
+            *) printf '\n' ;;
+          esac
+          EOF
+          chmod 700 "${source_askpass}"
+
+          mirror_askpass="${RUNNER_TEMP}/mirror-askpass.sh"
+          cat > "${mirror_askpass}" <<'EOF'
+          #!/usr/bin/env sh
+          case "$1" in
+            *Username*) printf '%s\n' "mirror" ;;
+            *Password*) printf '%s\n' "${MIRROR_REMOTE_TOKEN}" ;;
+            *) printf '\n' ;;
+          esac
+          EOF
+          chmod 700 "${mirror_askpass}"
+
+          export GIT_TERMINAL_PROMPT=0
+
+          export GIT_ASKPASS="${source_askpass}"
+          source_default_branch="$(git ls-remote --symref origin HEAD | awk '/^ref:/ { sub("refs/heads/", "", $2); print $2; exit }')"
+          git fetch --prune origin "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*"
+
+          export GIT_ASKPASS="${mirror_askpass}"
+          if [ "${SYNC_MODE}" = "single_branch" ]; then
+            branch="${SOURCE_BRANCH:-${source_default_branch}}"
+            target_branch="${DESTINATION_BRANCH:-${branch}}"
+            if [ -z "${branch}" ]; then
+              echo "Unable to determine source branch to sync" >&2
+              exit 1
+            fi
+            if ! git check-ref-format --branch "${branch}" >/dev/null; then
+              echo "Invalid source branch name" >&2
+              exit 1
+            fi
+            if ! git check-ref-format --branch "${target_branch}" >/dev/null; then
+              echo "Invalid destination branch name" >&2
+              exit 1
+            fi
+            if ! git show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
+              echo "Source branch was not found" >&2
+              exit 1
+            fi
+            git push --force mirror "refs/remotes/origin/${branch}:refs/heads/${target_branch}"
+          else
+            mapfile -t origin_branches < <(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -v '^HEAD$')
+            for branch in "${origin_branches[@]}"; do
+              git push --force mirror "refs/remotes/origin/${branch}:refs/heads/${branch}"
+            done
+
+            if [ "${PRUNE}" = "true" ]; then
+              origin_branch_file="${RUNNER_TEMP}/origin-branches.txt"
+              printf '%s\n' "${origin_branches[@]}" > "${origin_branch_file}"
+
+              git fetch --prune mirror "+refs/heads/*:refs/remotes/mirror/*"
+              mapfile -t mirror_branches < <(git for-each-ref --format='%(refname:lstrip=3)' refs/remotes/mirror | grep -v '^HEAD$')
+              for branch in "${mirror_branches[@]}"; do
+                if ! grep -Fxq -- "${branch}" "${origin_branch_file}"; then
+                  git push mirror ":refs/heads/${branch}"
+                fi
+              done
+            fi
+          fi
+
+          if [ "${SYNC_TAGS}" = "true" ]; then
+            git push --force mirror --tags
+          fi
