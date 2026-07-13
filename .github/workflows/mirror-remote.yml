@@ -3,6 +3,10 @@ name: Mirror remote
 on:
   workflow_dispatch:
     inputs:
+      mirror_profile:
+        description: "Saved mirror profile"
+        required: true
+        type: environment
       sync_mode:
         description: "Sync mode: single branch or all branches"
         required: true
@@ -48,12 +52,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: mirror-remote
+  group: mirror-remote-${{ inputs.mirror_profile }}
   cancel-in-progress: false
 
 jobs:
   mirror:
     runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.mirror_profile }}
+      deployment: false
 
     steps:
       - name: Mirror repository
