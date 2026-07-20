@@ -1,4 +1,5 @@
 name: Mirror remote
+run-name: Mirror remote - ${{ inputs.mirror_profile }}
 
 on:
   workflow_dispatch:
