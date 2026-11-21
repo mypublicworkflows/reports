@@ -1,7 +1,9 @@
 name: Mirror remote
-run-name: Mirror remote - ${{ inputs.mirror_profile }}
+run-name: Mirror remote - ${{ inputs.mirror_profile || 'scheduled' }}
 
 on:
+  schedule:
+    - cron: '15 3,15 * * *' # 8:15 AM and 8:15 PM Pakistan time
   workflow_dispatch:
     inputs:
       mirror_profile:
@@ -52,26 +54,30 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mirror-remote-${{ inputs.mirror_profile }}
-  cancel-in-progress: false
-
 jobs:
   mirror:
+    name: Mirror ${{ matrix.profile }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ github.event_name == 'schedule' && fromJSON(vars.MIRROR_SCHEDULED_PROFILES) || fromJSON(format('[{0}]', toJSON(inputs.mirror_profile))) }}
+    concurrency:
+      group: mirror-remote-${{ matrix.profile }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     environment:
-      name: ${{ inputs.mirror_profile }}
+      name: ${{ matrix.profile }}
       deployment: false
 
     steps:
       - name: Mirror repository
         env:
-          SYNC_MODE: ${{ inputs.sync_mode }}
+          SYNC_MODE: ${{ inputs.sync_mode || 'single_branch' }}
           SOURCE_BRANCH: ${{ inputs.source_branch }}
           DESTINATION_BRANCH: ${{ inputs.destination_branch }}
-          FORCE_PUSH: ${{ inputs.force_push }}
-          PRUNE: ${{ inputs.prune_deleted_branches }}
-          SYNC_TAGS: ${{ inputs.sync_tags }}
+          FORCE_PUSH: ${{ inputs.force_push || 'false' }}
+          PRUNE: ${{ inputs.prune_deleted_branches || 'false' }}
+          SYNC_TAGS: ${{ inputs.sync_tags || 'false' }}
           SOURCE_REMOTE_REPO: ${{ secrets.SOURCE_GITHUB_REPO }}
           SOURCE_REMOTE_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
           MIRROR_REMOTE_REPO: ${{ secrets.MIRROR_REMOTE_REPO }}
