@@ -134,7 +134,8 @@ foreach ($pair in $selected) {
         $failed++
         Write-Warning "$($pair.name): $($_.Exception.Message)"
     } finally {
-        if ($work -and $work.Parent.FullName -eq (Get-Item -LiteralPath $temp).FullName -and
+        # GetTempPath ends in a backslash and Parent.FullName does not: compare them without it.
+        if ($work -and $work.Parent.FullName.TrimEnd('\') -eq $temp.TrimEnd('\') -and
             $work.Name -match '^mirror-remote-[0-9a-f-]{36}$') {
             Remove-Item -LiteralPath $work.FullName -Recurse -Force -ErrorAction Continue
         }
